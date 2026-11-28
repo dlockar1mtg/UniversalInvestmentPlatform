@@ -109,7 +109,7 @@ def test_retirement_statements_join_net_worth_the_treasury_and_the_homestead():
         assert value in javascript
     realm = (ASSETS / "rpg_realm.js").read_text(encoding="utf-8")
     assert realm.isascii() and 'retirement:{name:"The Reliquary"' in realm and "function retirementItems(d)" in realm
-    assert '["mtg","crypto","etf","acorns","metals","purse"]' in realm and "Retirement accounts are not Treasury items" in realm
+    assert '["mtg","crypto","etf","acorns","metals","purse","pokemon"]' in realm and "Retirement accounts are not Treasury items" in realm
     assert "r.estimate?.value??r.items[0].current_value" in realm
     # The Market Board opens on every fund; "grouped only" is an option.
     assert 'guildFilter:{family:"ALL"' in realm and 'opt("ALL",`All ${funds.length} funds`,st.family)' in realm

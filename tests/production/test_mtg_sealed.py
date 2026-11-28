@@ -147,7 +147,8 @@ def test_hosted_routes_mark_sealed_and_price_on_save(tmp_path):
     app = FastAPI()
     install_manual_holding_routes(app, settings, holdings, market_prices=lambda: {},
                                   sealed_prices=lambda: sealed_prices(repo_singles),
-                                  refresh_sealed=lambda ids: refresh_sealed_prices(repo_singles, ids, fetch=fake_tcgcsv([]), now=NOW))
+                                  refresh_sealed=lambda pairs: refresh_sealed_prices(repo_singles, [p for p, _ in pairs],
+                                                                                     fetch=fake_tcgcsv([]), now=NOW))
     client = TestClient(app)
     saved = client.post("/v1/manual-holdings", headers={"x-api-key": "synthetic-key-123"}, json={
         "symbol": "https://www.tcgplayer.com/product/111/x", "asset_type": "MTG_SEALED", "account_id": "collection",
@@ -157,3 +158,61 @@ def test_hosted_routes_mark_sealed_and_price_on_save(tmp_path):
     assert body["items"][0]["valuation_source"] == "TCGPLAYER_MARKET"
     assert body["mtg_sealed_value"] == "507.50" and body["mtg_sealed_cost_basis"] == "525"
     assert body["current_value"] == "507.50"
+
+
+def test_pokemon_sealed_is_priced_from_the_pokemon_category_and_kept_apart(tmp_path):
+    """Nov 2026: Pokemon Elite Trainer Boxes and collections, priced like sealed MTG from TCGCSV category 3."""
+    import io
+    import json as _json
+    from foundation.production.mtg_sealed import refresh_holdings
+    from foundation.production.hosted_manual_holdings import mark_to_market
+
+    repo = singles_repo(tmp_path)
+    seen = []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    pokemon = {"groups": {"results": [{"groupId": 900, "publishedOn": "2026-11-01"}]},
+               "900/products": {"results": [{"productId": 333, "name": "Synthetic - Elite Trainer Box"}]},
+               "900/prices": {"results": [{"productId": 333, "subTypeName": "Normal", "marketPrice": 58.0}]}}
+
+    def opener(request, timeout=30):
+        seen.append(request.full_url)
+        category, path = request.full_url.split("/tcgplayer/")[1].split("/", 1)
+        assert category == "3"
+        return Resp(_json.dumps(pokemon[path]).encode())
+
+    import urllib.request
+    original = urllib.request.urlopen
+    urllib.request.urlopen = opener
+    try:
+        out = refresh_holdings(repo, [("333", "POKEMON_SEALED")], now=NOW)
+    finally:
+        urllib.request.urlopen = original
+    assert out == {"POKEMON_SEALED": {"sealed_products": 1, "priced": 1, "not_found": 0}}
+    assert all("/tcgplayer/3/" in url for url in seen)
+    stored = sealed_prices(repo)["333"]
+    assert stored["usd"] == "58.00" and stored["category"] == 3
+    item = sealed_item(symbol="https://www.tcgplayer.com/product/333/pokemon-x", asset_type="POKEMON_SEALED",
+                       shares=Decimal("1"), cost_basis=Decimal("60"), current_value=Decimal("60"))
+    assert item.symbol == "333" and item.asset_type == "POKEMON_SEALED"
+    (doc,) = mark_to_market([item.document()], {}, sealed_prices(repo))
+    assert doc["valuation_source"] == "TCGPLAYER_MARKET" and doc["current_value"] == "58.00"
+
+
+def test_net_worth_keeps_pokemon_on_its_own_line(tmp_path):
+    from foundation.production.net_worth import _investments
+    repo = singles_repo(tmp_path)
+    holdings = SQLiteManualHoldingRepository(sqlite3.connect(tmp_path / "m.sqlite3"))
+    holdings.initialize()
+    holdings.save(sealed_item())
+    holdings.save(sealed_item(symbol="333", asset_type="POKEMON_SEALED", shares=Decimal("1"),
+                              cost_basis=Decimal("25"), current_value=Decimal("25")))
+    out = _investments(None, None, holdings, None, repo)
+    assert out["mtg_sealed"] == "525.00" and out["pokemon_sealed"] == "25.00" and out["pokemon_sealed_basis"] == "25.00"
+    assert out["manual_etfs"] == "0.00" and out["total"] == "550.00"
