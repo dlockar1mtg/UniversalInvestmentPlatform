@@ -188,3 +188,15 @@ def test_retirement_balances_can_be_updated_in_one_place():
     assert "const basis=i.basis_known?(Number(i.contributed_basis)+deposited).toFixed(2):null" in javascript
     assert ".retirement-quick{" in css
     assert "style=" not in javascript.split('id="retirement-quick-form"', 1)[1].split("</form>", 1)[0]
+
+
+def test_every_treasury_realm_has_a_projection_sleeve():
+    """Nov 28, 2026: adding the Pokemon realm without a sleeve broke the Homestead ranges
+    ("unknown holding kind: pokemon"). Every realm the Treasury totals must map to a sleeve."""
+    import json
+    import re
+    realm = (ASSETS / "rpg_realm.js").read_text(encoding="utf-8")
+    keys = re.search(r"const totals=\{([^}]*)\};", realm).group(1)
+    realms = {k.split(":")[0] for k in keys.split(",")} - {"retirement"}
+    sleeves = json.loads((ROOT / "config/household/projection_assumptions.json").read_text())["holding_sleeves"]
+    assert realms <= set(sleeves), realms - set(sleeves)
