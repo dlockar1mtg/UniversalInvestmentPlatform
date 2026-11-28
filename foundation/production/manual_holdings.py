@@ -1,6 +1,6 @@
 """Immutable manual snapshots for externally held stocks, ETFs and sealed MTG product.
 
-MTG_SEALED holdings use the TCGplayer product id as their symbol and are priced daily from TCGCSV
+MTG_SEALED and POKEMON_SEALED holdings use the TCGplayer product id as their symbol and are priced daily from TCGCSV
 (foundation.production.mtg_sealed); shares are the number of boxes.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import sqlite3
 from typing import Callable, Protocol, Sequence
 
 
-ASSET_TYPES = frozenset({"ETF", "STOCK", "MTG_SEALED"})
+ASSET_TYPES = frozenset({"ETF", "STOCK", "MTG_SEALED", "POKEMON_SEALED"})
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ class ManualHoldingSnapshot:
         if not self.symbol.strip():
             raise ValueError("symbol is required")
         if self.asset_type not in ASSET_TYPES:
-            raise ValueError("asset_type must be ETF, STOCK or MTG_SEALED")
+            raise ValueError("asset_type must be ETF, STOCK, MTG_SEALED or POKEMON_SEALED")
         if not self.account_id.strip():
             raise ValueError("account_id is required")
         if self.as_of.tzinfo is None or self.recorded_at.tzinfo is None:
@@ -110,7 +110,7 @@ def create_manual_holding_snapshot(
     if as_of.tzinfo is None:
         raise ValueError("as_of must include timezone")
     normalized_type = asset_type.strip().upper()
-    if normalized_type == "MTG_SEALED":
+    if normalized_type in ("MTG_SEALED", "POKEMON_SEALED"):
         from .mtg_sealed import tcgplayer_product_id
         normalized_symbol = tcgplayer_product_id(symbol)  # a TCGplayer product id or link
     else:

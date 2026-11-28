@@ -24,7 +24,7 @@ def mark_to_market(documents, prices, sealed=None):
         price = prices.get(str(doc.get("symbol", "")).upper()) if doc.get("asset_type") == "ETF" else None
         doc["snapshot_current_value"] = doc["current_value"]
         doc["snapshot_current_price"] = doc.get("current_price")
-        if doc.get("asset_type") == "MTG_SEALED":
+        if doc.get("asset_type") in ("MTG_SEALED", "POKEMON_SEALED"):
             marked.append(_mark_sealed(doc, (sealed or {}).get(str(doc.get("symbol", "")))))
             continue
         if price is None:
@@ -106,6 +106,7 @@ def install_manual_holding_routes(app, settings, repository, market_prices=None,
         total_basis = sum((item.cost_basis for item in items), Decimal("0"))
         marked = [doc for doc in documents if doc["valuation_source"] in ("ETF_PACKAGE_CLOSE", "TCGPLAYER_MARKET")]
         sealed_docs = [doc for doc in documents if doc.get("asset_type") == "MTG_SEALED"]
+        pokemon_docs = [doc for doc in documents if doc.get("asset_type") == "POKEMON_SEALED"]
         return {
             "items": documents,
             "position_count": len(items),
@@ -117,6 +118,8 @@ def install_manual_holding_routes(app, settings, repository, market_prices=None,
             "valuation_as_of": max((doc["valuation_as_of"] for doc in marked if doc.get("valuation_as_of")), default=None),
             "mtg_sealed_value": str(sum((Decimal(doc["current_value"]) for doc in sealed_docs), Decimal("0"))),
             "mtg_sealed_cost_basis": str(sum((Decimal(doc["cost_basis"]) for doc in sealed_docs), Decimal("0"))),
+            "pokemon_sealed_value": str(sum((Decimal(doc["current_value"]) for doc in pokemon_docs), Decimal("0"))),
+            "pokemon_sealed_cost_basis": str(sum((Decimal(doc["cost_basis"]) for doc in pokemon_docs), Decimal("0"))),
             "authority_state": "MANUAL_USER_ENTERED_EXTERNAL_HOLDINGS",
         }
 
@@ -170,9 +173,9 @@ def install_manual_holding_routes(app, settings, repository, market_prices=None,
                 notes=str(body.get("notes", "")),
             )
             persisted = repository.save(item)
-            if persisted.asset_type == "MTG_SEALED" and refresh_sealed is not None:
+            if persisted.asset_type in ("MTG_SEALED", "POKEMON_SEALED") and refresh_sealed is not None:
                 try:   # price it now instead of waiting for the daily job; best-effort
-                    await run_in_threadpool(lambda: refresh_sealed([persisted.symbol]))
+                    await run_in_threadpool(lambda: refresh_sealed([(persisted.symbol, persisted.asset_type)]))
                 except Exception:  # noqa: BLE001
                     pass
         except (ValueError, InvalidOperation, KeyError) as exc:

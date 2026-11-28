@@ -36,7 +36,8 @@ const REALM={
   etf:{name:"Merchants' Guild",plain:"ETFs",color:"#4d7a3a",ink:"#a9cf92"},
   acorns:{name:"The Coffer",plain:"Acorns",color:"#8c5a2b",ink:"#dba873"},
   retirement:{name:"The Reliquary",plain:"Retirement",color:"#3f6f6a",ink:"#9fd0c8"},
-  purse:{name:"Coin purse",plain:"T-bills",color:"#7d7466",ink:"#cfc4ae"}
+  purse:{name:"Coin purse",plain:"T-bills",color:"#7d7466",ink:"#cfc4ae"},
+  pokemon:{name:"The Menagerie",plain:"Pok\u00e9mon",color:"#b04a32",ink:"#efa894"}
 };
 const COIN_NAMES={bitcoin:"Bitcoin",ethereum:"Ethereum",solana:"Solana",xrp:"XRP",chainlink:"Chainlink",avalanche:"Avalanche"};
 
@@ -132,15 +133,17 @@ function realmTabs(active){
 function retirementItems(d){return (d.retirementAccounts?.accounts||[]).filter(a=>a.category==="retirement"&&a.items?.length)}
 const RET_SYMBOL={"retirement-401k":"401K",ira:"IRA",hsa:"HSA",pension:"PENSION"};
 function realmTotals(d){
-  const totals={mtg:0,crypto:0,metals:0,etf:0,acorns:0,purse:0,retirement:0};
+  const totals={mtg:0,crypto:0,metals:0,etf:0,acorns:0,purse:0,retirement:0,pokemon:0};
   for(const p of d.portfolio?.positions||[]){
     const value=num(p.market_value)??0;
     if(p.domain_id==="metals"&&p.asset_subclass==="cash_proxy")totals.purse+=value;
     else if(totals[p.domain_id]!==undefined)totals[p.domain_id]+=value;
   }
   const sealed=num(d.manualHoldings?.mtg_sealed_value)||0;          // sealed MTG kept as manual holdings sits with MTG
-  totals.etf=(num(d.manualHoldings?.current_value)||0)-sealed;
+  const pokemon=num(d.manualHoldings?.pokemon_sealed_value)||0;     // sealed Pokemon (Nov 2026) is its own realm
+  totals.etf=(num(d.manualHoldings?.current_value)||0)-sealed-pokemon;
   totals.mtg+=sealed;
+  totals.pokemon=pokemon;
   const acorns=d.externalAccount?.items?.[0];
   totals.acorns=acorns?num(acorns.current_value)||0:0;
   totals.mtg+=num(d.mtgSingles?.value)||0;                   // Commander singles join sealed product in the MTG sleeve
@@ -186,7 +189,7 @@ function vitals(refresh){
 function treasuryRing(d){
   const totals=realmTotals(d);
   // Investments only (owner, 2026-10-10): retirement and the bank count in the Homestead's net worth.
-  const order=["mtg","crypto","etf","acorns","metals","purse"];
+  const order=["mtg","crypto","etf","acorns","metals","purse","pokemon"];
   const entries=order.map(key=>[key,totals[key]]).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
   const sum=entries.reduce((a,[,v])=>a+v,0);
   const C=2*Math.PI*70;
@@ -300,7 +303,7 @@ function inventoryItems(d){
     const unit=kind==="relic"?(p.asset_symbol||""):"shares";
     items.push({key:p.asset_id,symbol:p.asset_symbol||assetLabel(d,p.asset_id),name:p.asset_name||p.asset_symbol,kind,held:`${qty(p.quantity)} ${unit}`.trim(),paid:num(p.cost_basis),worth:num(p.market_value),avg:num(p.average_cost),account:p.account_id||"\u2014",note:CALL_TEXT[p.recommendation]||(p.recommendation?String(p.recommendation).replace(/_/g," ").toLowerCase():""),ledger:["ok","In the UIP ledger and priced by the certified authority"],domain:p.domain_id,asset:p.asset_id});
   }
-  for(const h of d.manualHoldings?.items||[])if(h.asset_type!=="MTG_SEALED")items.push({key:`manual:${h.symbol}`,symbol:h.symbol,name:h.asset_name||h.symbol,kind:"charter",held:`${qty(h.shares)} shares`,paid:num(h.cost_basis),worth:num(h.current_value),avg:num(h.average_cost),account:h.notes||h.account_id||"\u2014",note:guildNote(h),ledger:h.valuation_source==="ETF_PACKAGE_CLOSE"?["ok",`Shares you entered, valued at the Merchants' Guild close of ${dayLabel(h.valuation_as_of)} (free public data, provisional)`]:["manual","Manual snapshot you entered; no usable close for this fund"],guild:true});
+  for(const h of d.manualHoldings?.items||[])if(h.asset_type!=="MTG_SEALED"&&h.asset_type!=="POKEMON_SEALED")items.push({key:`manual:${h.symbol}`,symbol:h.symbol,name:h.asset_name||h.symbol,kind:"charter",held:`${qty(h.shares)} shares`,paid:num(h.cost_basis),worth:num(h.current_value),avg:num(h.average_cost),account:h.notes||h.account_id||"\u2014",note:guildNote(h),ledger:h.valuation_source==="ETF_PACKAGE_CLOSE"?["ok",`Shares you entered, valued at the Merchants' Guild close of ${dayLabel(h.valuation_as_of)} (free public data, provisional)`]:["manual","Manual snapshot you entered; no usable close for this fund"],guild:true});
   const ac=d.externalAccount?.items?.[0];
   if(ac)items.push({key:"acorns",symbol:"ACORNS",name:"Acorns account",kind:"coffer",held:"1 account",paid:num(ac.contributed_basis),worth:num(ac.current_value),avg:null,account:ac.provider||"Acorns",note:`Snapshot of ${dayLabel(ac.as_of)}. ${ac.notes||""}`.trim(),ledger:["manual","Manual snapshot you entered from the Acorns app"]});
   // Retirement accounts are not Treasury items (owner, 2026-10-10): they count in the Homestead net worth.
@@ -317,6 +320,13 @@ function inventoryItems(d){
     const paid=members.reduce((a,p)=>a+(num(p.cost_basis)||0),0),worth=members.reduce((a,p)=>a+(num(p.market_value)||0),0);
     const buys=members.filter(p=>p.recommendation==="BUY_CANDIDATE_NOW").length;
     items.push({key:`mtg:${symbol}`,symbol,name,kind:"tome",count:String(count),held:`${count} ${symbol==="BOXES"?"boxes":"drops"}`,paid,worth,avg:count?paid/count:null,account:"Collection",note:`${members.length} product${members.length===1?"":"s"}${buys?`, ${buys} buy candidate${buys===1?"":"s"} today`:""}.`,ledger:["ok",members.some(p=>p.manualSealed)?(members.every(p=>p.manualSealed)?"Sealed product you entered, priced daily at the TCGplayer market price (not rated by the models)":"Certified products priced by the MTG authority; sealed product you entered is priced daily at the TCGplayer market price (not rated by the models)"):"In the UIP ledger and priced by the certified MTG authority"],members:members.map(p=>({name:p.asset_name,qty:num(p.quantity),worth:num(p.market_value),paid:num(p.cost_basis),call:p.recommendation})),domain:"mtg"});
+  }
+  // Sealed Pokemon kept as manual holdings: one chest, priced like the MTG sealed boxes.
+  const poke=(d.manualHoldings?.items||[]).filter(h=>h.asset_type==="POKEMON_SEALED"&&num(h.shares));
+  if(poke.length){
+    const count=poke.reduce((a,h)=>a+(num(h.shares)||0),0);
+    const paid=poke.reduce((a,h)=>a+(num(h.cost_basis)||0),0),worth=poke.reduce((a,h)=>a+(num(h.current_value)||0),0);
+    items.push({key:"pokemon:SEALED",symbol:"POK\u00c9MON",name:"Pok\u00e9mon sealed",kind:"tome",count:String(count),held:`${count} item${count===1?"":"s"}`,paid,worth,avg:count?paid/count:null,account:"Collection",note:`${poke.length} product${poke.length===1?"":"s"}.`,ledger:["ok","Sealed product you entered, priced daily at the TCGplayer market price (not rated by the models)"],members:poke.map(h=>({name:h.tcgplayer_name||h.asset_name||`TCGplayer ${h.symbol}`,qty:num(h.shares),worth:num(h.current_value),paid:num(h.cost_basis),call:null})),domain:"pokemon"});
   }
   const singles=d.mtgSingles;
   if(singles&&singles.card_count){

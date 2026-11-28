@@ -33,13 +33,14 @@ def mtg_singles_prices(job):
     from foundation.production.mtg_singles import SinglesRepository, refresh_prices
     repo = SinglesRepository.from_dsn(os.environ["UIIP_DATABASE_URL"]); repo.initialize()
     print(json.dumps({"mtg_singles_prices": refresh_prices(repo)}))   # no card names in the public log
-    # Sealed MTG held as manual holdings (Play Booster boxes and the like): TCGplayer market via TCGCSV.
+    # Sealed products held as manual holdings (MTG Play Booster boxes, Pokemon Elite Trainer Boxes and the
+    # like): TCGplayer market via TCGCSV, one category per game.
     from foundation.production.manual_holdings import PostgresManualHoldingRepository
-    from foundation.production.mtg_sealed import refresh_sealed_prices
-    held = [h.symbol for h in PostgresManualHoldingRepository.from_dsn(os.environ["UIIP_DATABASE_URL"]).current()
-            if h.asset_type == "MTG_SEALED" and h.shares > 0]
+    from foundation.production.mtg_sealed import SEALED_TYPES, refresh_holdings
+    held = [(h.symbol, h.asset_type) for h in PostgresManualHoldingRepository.from_dsn(os.environ["UIIP_DATABASE_URL"]).current()
+            if h.asset_type in SEALED_TYPES and h.shares > 0]
     if held:
-        print(json.dumps({"mtg_sealed_prices": refresh_sealed_prices(repo, held)}))   # counts only
+        print(json.dumps({"sealed_prices": refresh_holdings(repo, held)}))   # counts only
 
 
 def net_worth_snapshot(job):
