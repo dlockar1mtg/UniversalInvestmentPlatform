@@ -31,3 +31,17 @@ def test_other_sealed_goes_to_other_and_nothing_becomes_a_stock_tile(tiles):
     assert "111" not in tiles and "222" not in tiles
     assert tiles["VTEST"]["kind"] == "charter"          # ETFs still show as their own tiles
     assert tiles["LAIRS"]["members"] == ["Test Lair"]
+
+
+def test_sold_out_holdings_are_not_shown(tiles):
+    """Owner, 2026-12-07: a holding at 0 shares or units stays in the ledger but not in the inventory."""
+    assert "VSOLD" not in tiles and "TST" not in tiles and "POK\u00c9MON" not in tiles
+    assert "Sold Lair" not in tiles["LAIRS"]["members"]
+    assert "Sold Display" not in tiles["OTHER"]["members"]
+
+
+def test_zero_holdings_are_filtered_everywhere_they_are_listed():
+    src = REALM.read_text()
+    assert "function held(q){return (num(q)||0)>0}" in src
+    assert 'h.asset_type==="ETF"&&held(h.shares)' in src              # Hall counsel "your funds"
+    assert 'if(h.asset_type!=="ETF"||!held(h.shares))continue;' in src  # Merchants' Guild holdings
