@@ -227,7 +227,7 @@ function counselCards(d){
   const mtgHeld=(d.portfolio?.positions||[]).filter(p=>p.domain_id==="mtg").length;
   if(mtgHeld)cards.push(`<button type="button" class="rpg-btn rpg-counsel" data-rpg-domain="mtg">${badge(lairs?"BUY":"HOLD",lairs?"verdant":"bronze")}<span><strong>The Archive: ${lairs?`${lairs} of your Secret Lairs are buy candidates`:"hold the collection"}</strong><span>${lairs?"Listed below the model's buy price today. Check the live listing before buying.":"No buy signal on what you already hold."}</span></span></button>`);
   const funds=state.guild?.available?state.guild.funds||[]:[];
-  if(funds.length){const mine=new Set((d.manualHoldings?.items||[]).filter(h=>h.asset_type==="ETF").map(h=>String(h.symbol).toUpperCase()));const moves=funds.filter(f=>mine.has(f.symbol)&&f.implementation?.call==="REDIRECT_NEW_MONEY");cards.push(`<button type="button" class="rpg-btn rpg-counsel" data-rpg-page="guild">${badge(moves.length?"REDIRECT":"STEADY",moves.length?"azure":"bronze")}<span><strong>Merchants' Guild: ${moves.length?esc(moves.map(f=>`${f.symbol} \u2192 ${f.implementation.to}`).join(", ")):"keep buying steadily"}</strong><span>${moves.length?"The same exposure, done better. Everything else: keep buying steadily.":"Your ETFs are already the best of their near-identical funds."}</span></span></button>`)}
+  if(funds.length){const mine=new Set((d.manualHoldings?.items||[]).filter(h=>h.asset_type==="ETF"&&held(h.shares)).map(h=>String(h.symbol).toUpperCase()));const moves=funds.filter(f=>mine.has(f.symbol)&&f.implementation?.call==="REDIRECT_NEW_MONEY");cards.push(`<button type="button" class="rpg-btn rpg-counsel" data-rpg-page="guild">${badge(moves.length?"REDIRECT":"STEADY",moves.length?"azure":"bronze")}<span><strong>Merchants' Guild: ${moves.length?esc(moves.map(f=>`${f.symbol} \u2192 ${f.implementation.to}`).join(", ")):"keep buying steadily"}</strong><span>${moves.length?"The same exposure, done better. Everything else: keep buying steadily.":"Your ETFs are already the best of their near-identical funds."}</span></span></button>`)}
   return cards.join("")||`<p class="rpg-parch-note">No active counsel.</p>`;
 }
 function tasks(d){
@@ -285,6 +285,8 @@ function renderHall(d){
 }
 
 /* ---------- The Treasury: inventory ---------- */
+// Sold-out holdings (0 shares or units) stay in the ledger for history but are not shown (owner, 2026-12-07).
+function held(q){return (num(q)||0)>0}
 const KIND={
   relic:{label:"Relic \u00b7 Arcane Vault (crypto)",color:"#7fa9dc",tab:"Relics"},
   ingot:{label:"Ingot \u00b7 The Forge (metals)",color:"#d9b45a",tab:"Ingots"},
@@ -298,18 +300,18 @@ const CALL_TEXT={STEADY_ACCUMULATION:"Arcane Vault counsel: keep buying steadily
 function inventoryItems(d){
   const items=[];
   for(const p of d.portfolio?.positions||[]){
-    if(p.domain_id==="mtg")continue;
+    if(p.domain_id==="mtg"||!held(p.quantity))continue;
     const kind=p.domain_id==="crypto"?"relic":p.asset_subclass==="cash_proxy"?"purse":"ingot";
     const unit=kind==="relic"?(p.asset_symbol||""):"shares";
     items.push({key:p.asset_id,symbol:p.asset_symbol||assetLabel(d,p.asset_id),name:p.asset_name||p.asset_symbol,kind,held:`${qty(p.quantity)} ${unit}`.trim(),paid:num(p.cost_basis),worth:num(p.market_value),avg:num(p.average_cost),account:p.account_id||"\u2014",note:CALL_TEXT[p.recommendation]||(p.recommendation?String(p.recommendation).replace(/_/g," ").toLowerCase():""),ledger:["ok","In the UIP ledger and priced by the certified authority"],domain:p.domain_id,asset:p.asset_id});
   }
-  for(const h of d.manualHoldings?.items||[])if(h.asset_type!=="MTG_SEALED"&&h.asset_type!=="POKEMON_SEALED")items.push({key:`manual:${h.symbol}`,symbol:h.symbol,name:h.asset_name||h.symbol,kind:"charter",held:`${qty(h.shares)} shares`,paid:num(h.cost_basis),worth:num(h.current_value),avg:num(h.average_cost),account:h.notes||h.account_id||"\u2014",note:guildNote(h),ledger:h.valuation_source==="ETF_PACKAGE_CLOSE"?["ok",`Shares you entered, valued at the Merchants' Guild close of ${dayLabel(h.valuation_as_of)} (free public data, provisional)`]:["manual","Manual snapshot you entered; no usable close for this fund"],guild:true});
+  for(const h of d.manualHoldings?.items||[])if(h.asset_type!=="MTG_SEALED"&&h.asset_type!=="POKEMON_SEALED"&&held(h.shares))items.push({key:`manual:${h.symbol}`,symbol:h.symbol,name:h.asset_name||h.symbol,kind:"charter",held:`${qty(h.shares)} shares`,paid:num(h.cost_basis),worth:num(h.current_value),avg:num(h.average_cost),account:h.notes||h.account_id||"\u2014",note:guildNote(h),ledger:h.valuation_source==="ETF_PACKAGE_CLOSE"?["ok",`Shares you entered, valued at the Merchants' Guild close of ${dayLabel(h.valuation_as_of)} (free public data, provisional)`]:["manual","Manual snapshot you entered; no usable close for this fund"],guild:true});
   const ac=d.externalAccount?.items?.[0];
   if(ac)items.push({key:"acorns",symbol:"ACORNS",name:"Acorns account",kind:"coffer",held:"1 account",paid:num(ac.contributed_basis),worth:num(ac.current_value),avg:null,account:ac.provider||"Acorns",note:`Snapshot of ${dayLabel(ac.as_of)}. ${ac.notes||""}`.trim(),ledger:["manual","Manual snapshot you entered from the Acorns app"]});
   // Retirement accounts are not Treasury items (owner, 2026-10-10): they count in the Homestead net worth.
   // Sealed MTG kept as manual holdings (Play Booster boxes etc.) joins the certified sealed chests, not the stock tiles.
-  const sealedManual=(d.manualHoldings?.items||[]).filter(h=>h.asset_type==="MTG_SEALED").map(h=>({asset_id:`sealed:${h.symbol}`,asset_name:h.tcgplayer_name||h.asset_name||`TCGplayer ${h.symbol}`,quantity:h.shares,cost_basis:h.cost_basis,market_value:h.current_value,recommendation:null,manualSealed:true,asOf:h.valuation_as_of}));
-  const mtg=(d.portfolio?.positions||[]).filter(p=>p.domain_id==="mtg").concat(sealedManual);
+  const sealedManual=(d.manualHoldings?.items||[]).filter(h=>h.asset_type==="MTG_SEALED"&&held(h.shares)).map(h=>({asset_id:`sealed:${h.symbol}`,asset_name:h.tcgplayer_name||h.asset_name||`TCGplayer ${h.symbol}`,quantity:h.shares,cost_basis:h.cost_basis,market_value:h.current_value,recommendation:null,manualSealed:true,asOf:h.valuation_as_of}));
+  const mtg=(d.portfolio?.positions||[]).filter(p=>p.domain_id==="mtg"&&held(p.quantity)).concat(sealedManual);
   const groups=[["BOXES","Booster boxes",p=>p.manualSealed?/display|box/i.test(String(p.asset_name)):/COLLECTOR/.test(String(p.asset_subclass||p.asset_id))],["LAIRS","Secret Lair drops",p=>/SECRET_LAIR/.test(String(p.asset_subclass||p.asset_id))],["OTHER","Other sealed products",()=>true]];
   const used=new Set();
   for(const [symbol,name,test] of groups){
@@ -322,7 +324,7 @@ function inventoryItems(d){
     items.push({key:`mtg:${symbol}`,symbol,name,kind:"tome",count:String(count),held:`${count} ${symbol==="BOXES"?"boxes":"drops"}`,paid,worth,avg:count?paid/count:null,account:"Collection",note:`${members.length} product${members.length===1?"":"s"}${buys?`, ${buys} buy candidate${buys===1?"":"s"} today`:""}.`,ledger:["ok",members.some(p=>p.manualSealed)?(members.every(p=>p.manualSealed)?"Sealed product you entered, priced daily at the TCGplayer market price (not rated by the models)":"Certified products priced by the MTG authority; sealed product you entered is priced daily at the TCGplayer market price (not rated by the models)"):"In the UIP ledger and priced by the certified MTG authority"],members:members.map(p=>({name:p.asset_name,qty:num(p.quantity),worth:num(p.market_value),paid:num(p.cost_basis),call:p.recommendation})),domain:"mtg"});
   }
   // Sealed Pokemon kept as manual holdings: one chest, priced like the MTG sealed boxes.
-  const poke=(d.manualHoldings?.items||[]).filter(h=>h.asset_type==="POKEMON_SEALED"&&num(h.shares));
+  const poke=(d.manualHoldings?.items||[]).filter(h=>h.asset_type==="POKEMON_SEALED"&&held(h.shares));
   if(poke.length){
     const count=poke.reduce((a,h)=>a+(num(h.shares)||0),0);
     const paid=poke.reduce((a,h)=>a+(num(h.cost_basis)||0),0),worth=poke.reduce((a,h)=>a+(num(h.current_value)||0),0);
@@ -536,7 +538,7 @@ function loadGuild(){
 function guildHoldings(){
   const out={};
   for(const h of state.home?.manualHoldings?.items||[]){
-    if(h.asset_type!=="ETF")continue;
+    if(h.asset_type!=="ETF"||!held(h.shares))continue;
     const key=String(h.symbol||"").toUpperCase();
     const o=out[key]||(out[key]={shares:0,paid:0,worth:0,marked:true,asOf:null});
     o.shares+=num(h.shares)||0;o.paid+=num(h.cost_basis)||0;o.worth+=num(h.current_value)||0;
