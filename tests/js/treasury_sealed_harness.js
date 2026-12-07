@@ -18,6 +18,7 @@ const d = {
     { domain_id: "mtg", asset_id: "SECRET_LAIR_V1_1|SL-0", asset_subclass: "SECRET_LAIR", asset_name: "Sold Lair", quantity: "0", cost_basis: "0", market_value: "0" },
     { domain_id: "crypto", asset_id: "crypto:testcoin", asset_symbol: "TST", asset_name: "Sold Coin", quantity: "0", cost_basis: "0", market_value: "0" },
   ] },
+  externalAccount: { items: [{ provider: "Acorns", current_value: "0", contributed_basis: "0", as_of: "2026-11-30" }] },
   manualHoldings: { mtg_sealed_value: "560", items: [
     { asset_type: "ETF", symbol: "VTEST", asset_name: "Test ETF", shares: "3", cost_basis: "300", current_value: "310", valuation_source: "ETF_PACKAGE_CLOSE" },
     { asset_type: "MTG_SEALED", symbol: "111", tcgplayer_name: "Test Set - Play Booster Display", shares: "5", cost_basis: "500", current_value: "480", valuation_source: "TCGPLAYER_MARKET" },
