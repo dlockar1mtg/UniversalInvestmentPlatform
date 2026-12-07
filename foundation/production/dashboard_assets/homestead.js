@@ -481,22 +481,82 @@ function housingSection(){
     return `<article class="rpg-parch rpg-home-market"><div class="rpg-section-head"><h3 class="rpg-parch-title">${esc(m.market.replace(" Composite",""))}${m.market_rank?` \u00b7 #${esc(m.market_rank)}`:""}</h3>${badge(m.signal,SIGNAL_TONE[m.signal]||"stone")}</div><div class="rpg-item-stats"><div><div class="rpg-stat-label">Entry score</div><div class="rpg-stat-value">${esc(Number(m.entry_score).toFixed(1))} / 100</div></div><div><div class="rpg-stat-label">Next 12 months</div><div class="rpg-stat-value">${pctText(g,1)}</div><div class="rpg-stat-sub">${esc(`${v10?"walk-forward":"tested"} error \u00b1${pctText(m.walk_forward_mae,1)}${v10?"":`, as of ${monthLabel(String(m.market_state_as_of).slice(0,7))}`}`)}</div></div>${bw.months?`<div><div class="rpg-stat-label">Best window</div><div class="rpg-stat-value">${esc(bw.months)} months</div><div class="rpg-stat-sub">${Math.round(num(bw.prob_neutral_or_better)*100)}% chance of fair value or better</div></div>`:`<div><div class="rpg-stat-label">Best window</div><div class="rpg-stat-value">Not given</div><div class="rpg-stat-sub">no buy window is projected until the entry score passes its timing test</div></div>`}</div>${stale?`<p class="rpg-item-note rpg-home-stale">${esc(v10?`This describes ${monthLabel(String(m.market_state_as_of).slice(0,7))}, ${behind} months behind the newest data: V10 scores the last quarter whose next 12 months are already known${realized!==null?` (that period actually grew ${pctText(realized,1)})`:""}.`:`This describes ${monthLabel(String(m.market_state_as_of).slice(0,7))}, ${behind} months behind the newest data.`)}</p>`:""}<p class="rpg-item-note">${esc(`${calText(cal)} ${tr.plain_english||""}`)}</p><button type="button" class="rpg-btn rpg-action rpg-action-quiet" data-home-use-growth="${esc(g)}" ${using?"disabled":""}>${using?"Used for the house price":`Grow the house price ${pctText(g,1)} a year`}</button></article>`}).join("");
   return `<section class="rpg-stone rpg-road rpg-home-housing" aria-labelledby="rpg-home-hm-h"><div class="rpg-section-head"><h2 id="rpg-home-hm-h" class="rpg-stone-title">The housing market</h2><span class="rpg-crumb-note">${esc(`Housing Intelligence Platform ${pkg.model_version||""} \u00b7 provisional \u00b7 data through ${pkg.latest_input_observation?monthLabel(String(pkg.latest_input_observation).slice(0,7)):"\u2014"}`)}</span></div><div class="rpg-home-markets">${cards}</div><p class="rpg-footnote">${esc(v10?"Scores rank each market against its own history; the 12-month forecast's walk-forward error is optimistic in V10 and calibration is in-sample. Research, not advice.":"Each quarter's score ranks it against that market's history up to then. The 12-month forecast's error comes from a walk-forward test that trains only on what was known at the time. The Entry Score failed its out-of-sample timing test, so read the signal as a description of buying conditions (prices, supply, rates, affordability), not as a forecast of when prices will rise. Research, not advice.")}</p></section>`;
 }
+/* ---------- Target mix by amount paid (owner, 2026-12-07) ---------- */
+const ALLOC=[["mtg","MTG"],["pokemon","Pok\u00e9mon"],["etf","ETFs"],["crypto","Crypto"],["metals","Metals"]];
+// Amount paid per class for what is still held (0-share holdings excluded; T-bills are cash, not a class).
+function paidByClass(d,s){
+  if(!d)return null;
+  const out={mtg:0,pokemon:0,etf:0,crypto:0,metals:0};
+  for(const p of d.portfolio?.positions||[]){
+    if(!((num(p.quantity)||0)>0)||p.asset_subclass==="cash_proxy")continue;
+    const c={mtg:"mtg",crypto:"crypto",metals:"metals"}[p.domain_id];
+    if(c)out[c]+=num(p.cost_basis)||0;
+  }
+  for(const h of d.manualHoldings?.items||[]){
+    if(!((num(h.shares)||0)>0))continue;
+    const c={MTG_SEALED:"mtg",POKEMON_SEALED:"pokemon",ETF:"etf"}[h.asset_type];
+    if(c)out[c]+=num(h.cost_basis)||0;
+  }
+  if(s.allocation_mtg_singles!==false)out.mtg+=num(d.mtgSingles?.basis_for_totals)||0;
+  return out;
+}
+// Without selling: the total paid at which no class is over its target, the gap per class, and how the plan's
+// monthly investing closes it (each month split in proportion to the gaps, so every class arrives together).
+function allocationPlan(paid,targets,rows,from){
+  const keys=ALLOC.map(([k])=>k);
+  const now=keys.reduce((a,k)=>a+(paid[k]||0),0);
+  let total=now;
+  for(const k of keys){const t=targets[k]||0;if(t>0)total=Math.max(total,(paid[k]||0)/t)}
+  const gaps={};let gapTotal=0;
+  for(const k of keys){gaps[k]=Math.max(0,(targets[k]||0)*total-(paid[k]||0));gapTotal+=gaps[k]}
+  let left=gapTotal,next=null,balanced=null;
+  for(const r of rows||[]){
+    if(r.month<from)continue;
+    const money=num(r.investment_contribution)||0;
+    if(money<=0)continue;
+    const split={};
+    if(left>0.5){const used=Math.min(money,left);for(const k of keys)split[k]=used*(gaps[k]/gapTotal)+(money-used)*(targets[k]||0)}
+    else for(const k of keys)split[k]=money*(targets[k]||0);
+    if(!next)next={month:r.month,money,split};
+    left-=money;
+    if(left<=0.5&&!balanced){balanced=r.month;}
+    if(next&&balanced)break;
+  }
+  return {now,total,gaps,gapTotal,next,balanced:gapTotal<=0.5?"now":balanced};
+}
+function allocationSection(){
+  const s=S.plan.settings,t=s.allocation_targets;
+  const head=`<div class="rpg-section-head"><h2 id="rpg-home-alloc-h" class="rpg-stone-title">Gap to target</h2><span class="rpg-crumb-note">Your target mix, measured by amount paid</span></div>`;
+  if(!t)return `<section class="rpg-stone rpg-guild-ledger" aria-labelledby="rpg-home-alloc-h">${head}<p class="rpg-vault-why">${esc("Set a target mix by amount paid in \u201cThe house and the plan\u201d below to see how far each part is from it and where new money should go.")}</p></section>`;
+  const paid=paidByClass(R().state?.home,s);
+  if(!paid)return `<section class="rpg-stone rpg-guild-ledger" aria-labelledby="rpg-home-alloc-h">${head}<p class="rpg-parch-note">Reading your holdings\u2026</p></section>`;
+  const a=allocationPlan(paid,t,S.doc?.rows||[],nowMonth());
+  const rows=ALLOC.map(([k,l])=>{
+    const share=a.now?paid[k]/a.now:0,target=t[k]||0;
+    return `<tr><th scope="row">${esc(l)}</th><td class="num">${money(paid[k])}</td><td class="num">${pctText(share,1)}</td><td class="num">${pctText(target,1)}</td><td class="num">${a.gaps[k]>0.5?money(a.gaps[k]):"\u2014"}</td><td class="num">${a.next?money(a.next.split[k]):"\u2014"}</td></tr>`;
+  }).join("");
+  const when=a.balanced==="now"?"You are at your target mix.":a.balanced?`At the plan's monthly investing, the gap closes in ${monthLabel(a.balanced)}.`:"The plan's monthly investing does not close the gap before the plan ends.";
+  const lead=a.gapTotal>0.5?`To reach the mix without selling anything, add ${money(a.gapTotal)} in total (${money(a.total)} paid overall). ${when}`:when;
+  return `<section class="rpg-stone rpg-guild-ledger" aria-labelledby="rpg-home-alloc-h">${head}<p class="rpg-guild-counsel">${esc(lead)}</p><div class="rpg-table-wrap"><table class="rpg-table"><thead><tr><th>Part</th><th class="num">Paid</th><th class="num">Now</th><th class="num">Target</th><th class="num">Gap</th><th class="num">${esc(a.next?`${monthLabel(a.next.month)} (${money(a.next.money)})`:"Next month")}</th></tr></thead><tbody>${rows}</tbody></table></div><p class="rpg-footnote">${esc(`Amount paid for what you still hold${s.allocation_mtg_singles!==false?", Commander singles included in MTG":", Commander singles not counted"}. Each month's planned investing is split in proportion to the gaps so every part reaches its target together; once there, it follows the target mix. Money already sitting in the brokerage is not counted. Arithmetic on your own targets, not advice.`)}</p></section>`;
+}
 function settingsForm(){
   const s=S.plan.settings,mix=s.contribution_mix||{};
   const f=(k,label,v,step="any",extra="")=>`<label>${esc(label)}<input type="number" step="${step}" data-home-set="${k}" value="${v===null||v===undefined?"":esc(v)}"${extra}></label>`;
-  return `<section class="rpg-stone rpg-guild-ledger" aria-labelledby="rpg-home-set-h"><div class="rpg-section-head"><h2 id="rpg-home-set-h" class="rpg-stone-title">The house and the plan</h2><span class="rpg-crumb-note">Try changes to see the ranges move, then save them into the plan.</span></div><form class="rpg-board-filters rpg-home-grid" data-home-settings><label>Target month<input type="month" data-home-set="target_month" value="${esc(s.target_month)}"></label>${f("home_price_low","Home price, low",s.home_price_low,"1000")}${f("home_price_high","Home price, high",s.home_price_high,"1000")}${f("home_price_growth","Home-price growth % a year",Math.round((s.home_price_growth||0)*1000)/10,"0.1")}${f("down_payment_pct","Down payment %",Math.round(s.down_payment_pct*1000)/10,"0.5")}${f("closing_cost_pct","Closing costs %",Math.round(s.closing_cost_pct*1000)/10,"0.5")}${f("safety_fund","Safety fund ($, blank = months)",s.safety_fund,"100")}${f("safety_fund_months","Emergency / safety fund (months of essential bills)",s.safety_fund_months,"1")}${f("mortgage_rate","Mortgage rate %",Math.round(s.mortgage_rate*10000)/100,"0.05")}${f("loan_years","Loan years",s.loan_years,"1")}${f("plan_investment_return","Plan's steady return %",Math.round(s.plan_investment_return*1000)/10,"0.5")}<fieldset class="rpg-home-mix"><legend>Where new investment money goes (%)</legend>${SLEEVES.map(([k,l])=>f(`mix:${k}`,l,Math.round((mix[k]||0)*1000)/10,"5")).join("")}</fieldset><label class="rpg-check"><input type="checkbox" data-home-set="house_counts_retirement"${s.house_counts_retirement?" checked":""}> Count retirement toward the house</label><div class="rpg-home-actions"><button type="button" class="rpg-btn rpg-action rpg-action-quiet" data-home-try>Try these</button><button type="button" class="rpg-btn rpg-action" data-home-keep>Save into the plan</button></div></form></section>`;
+  return `<section class="rpg-stone rpg-guild-ledger" aria-labelledby="rpg-home-set-h"><div class="rpg-section-head"><h2 id="rpg-home-set-h" class="rpg-stone-title">The house and the plan</h2><span class="rpg-crumb-note">Try changes to see the ranges move, then save them into the plan.</span></div><form class="rpg-board-filters rpg-home-grid" data-home-settings><label>Target month<input type="month" data-home-set="target_month" value="${esc(s.target_month)}"></label>${f("home_price_low","Home price, low",s.home_price_low,"1000")}${f("home_price_high","Home price, high",s.home_price_high,"1000")}${f("home_price_growth","Home-price growth % a year",Math.round((s.home_price_growth||0)*1000)/10,"0.1")}${f("down_payment_pct","Down payment %",Math.round(s.down_payment_pct*1000)/10,"0.5")}${f("closing_cost_pct","Closing costs %",Math.round(s.closing_cost_pct*1000)/10,"0.5")}${f("safety_fund","Safety fund ($, blank = months)",s.safety_fund,"100")}${f("safety_fund_months","Emergency / safety fund (months of essential bills)",s.safety_fund_months,"1")}${f("mortgage_rate","Mortgage rate %",Math.round(s.mortgage_rate*10000)/100,"0.05")}${f("loan_years","Loan years",s.loan_years,"1")}${f("plan_investment_return","Plan's steady return %",Math.round(s.plan_investment_return*1000)/10,"0.5")}<fieldset class="rpg-home-mix"><legend>Where new investment money goes (%)</legend>${SLEEVES.map(([k,l])=>f(`mix:${k}`,l,Math.round((mix[k]||0)*1000)/10,"0.5")).join("")}</fieldset><fieldset class="rpg-home-mix"><legend>Target mix by amount paid (%)</legend>${ALLOC.map(([k,l])=>f(`target:${k}`,l,s.allocation_targets?.[k]!==undefined?Math.round(s.allocation_targets[k]*1000)/10:"","0.5")).join("")}</fieldset><label class="rpg-check"><input type="checkbox" data-home-set="allocation_mtg_singles"${s.allocation_mtg_singles!==false?" checked":""}> Count Commander singles toward MTG</label><label class="rpg-check"><input type="checkbox" data-home-set="house_counts_retirement"${s.house_counts_retirement?" checked":""}> Count retirement toward the house</label><div class="rpg-home-actions"><button type="button" class="rpg-btn rpg-action rpg-action-quiet" data-home-try>Try these</button><button type="button" class="rpg-btn rpg-action" data-home-keep>Save into the plan</button></div></form></section>`;
 }
 function readSettings(root){
-  const out={},mix={};
+  const out={},mix={},targets={};
   root.querySelectorAll("[data-home-set]").forEach(el=>{
     const k=el.dataset.homeSet;
-    if(k==="house_counts_retirement"){out[k]=el.checked;return}
+    if(k==="house_counts_retirement"||k==="allocation_mtg_singles"){out[k]=el.checked;return}
     if(k==="target_month"){out[k]=el.value;return}
     const v=el.value===""?null:Number(el.value);
     if(k.startsWith("mix:")){if(v)mix[k.slice(4)]=v/100;return}
+    if(k.startsWith("target:")){if(v)targets[k.slice(7)]=v/100;return}
     out[k]=["down_payment_pct","closing_cost_pct","mortgage_rate","plan_investment_return","home_price_growth"].includes(k)&&v!==null?v/100:v;
   });
   out.contribution_mix=mix;
+  out.allocation_targets=Object.keys(targets).length?targets:null;
   return out;
 }
 
@@ -520,7 +580,7 @@ function render(){
   if(!S.plan){view.innerHTML=`${crumbs("Household plan \u00b7 not set up yet")}${message()}<section class="rpg-stone rpg-guild-hero"><div><div class="rpg-parch-kicker">The Homestead</div><p class="rpg-guild-counsel">Bring your Income &amp; Net Worth Tracker into the UIP once. After that the plan lives here: edit any month, enter real balances as months pass, and see the range of where the plan lands and what it means for the house.</p></div></section>${importPanel()}`;return}
   const v=S.doc.version,p=S.proj;
   const note=`Plan saved ${v?new Date(v.recorded_at).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}):"\u2014"} \u00b7 ${monthLabel(S.plan.months[0].month)} to ${monthLabel(S.plan.months[S.plan.months.length-1].month)}${S.tried?" \u00b7 showing unsaved settings":""}`;
-  view.innerHTML=`${crumbs(note)}${message()}${netWorth()}${emergency()}${goalsSection()}${owned()?ownerSection()+housingSection():p?goal(p)+fan(p)+targetTiles(p)+capacity(p)+ratesSection(p)+housingSection()+purchaseForm():`<p class="rpg-parch-note">Working out the ranges\u2026</p>`}${retirementSection()}${purse()}${ledger()}${settingsForm()}${importPanel()}${p?assumptions(p):""}`;
+  view.innerHTML=`${crumbs(note)}${message()}${netWorth()}${emergency()}${allocationSection()}${goalsSection()}${owned()?ownerSection()+housingSection():p?goal(p)+fan(p)+targetTiles(p)+capacity(p)+ratesSection(p)+housingSection()+purchaseForm():`<p class="rpg-parch-note">Working out the ranges\u2026</p>`}${retirementSection()}${purse()}${ledger()}${settingsForm()}${importPanel()}${p?assumptions(p):""}`;
 }
 function setMsg(kind,text){S.msg=text?[kind,text]:null}
 async function savePlan(plan,okText){

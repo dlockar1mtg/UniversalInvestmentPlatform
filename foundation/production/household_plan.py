@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import math
 import re
 import sqlite3
 from typing import Callable
@@ -49,8 +50,11 @@ DEFAULT_SETTINGS = {
     "retirement": None,             # the retirement path's inputs (age, retirement age, spending, jobs); None = not set up
     "goals": [],                    # goals besides the house: name, amount in today's dollars, month, open or done
     "home": None,                   # the home once bought (owner mode): price, loan, PMI, escrow, statements; None = not yet
+    "allocation_targets": None,     # owner's target mix BY AMOUNT PAID (e.g. mtg .225, pokemon .225, ...); None = not set
+    "allocation_mtg_singles": True, # whether Commander singles count toward MTG's amount paid
 }
 MIX_SLEEVES = ("stocks", "crypto", "metals", "mtg", "cash")
+ALLOCATION_CLASSES = ("mtg", "pokemon", "etf", "crypto", "metals")
 
 
 class HouseholdPlanError(ValueError):
@@ -69,6 +73,30 @@ def _number(value, field, *, allow_none=False):
     if n != n or n in (float("inf"), float("-inf")):
         raise HouseholdPlanError(f"{field} must be a finite number")
     return round(n, 2)
+
+
+def normalize_allocation_targets(targets):
+    """The owner's target mix by amount paid (owner, 2026-12-07): shares per class adding up to 100%, or None."""
+    if targets is None or targets == {}:
+        return None
+    if not isinstance(targets, dict):
+        raise HouseholdPlanError("allocation_targets must map classes to shares")
+    unknown = set(targets) - set(ALLOCATION_CLASSES)
+    if unknown:
+        raise HouseholdPlanError(f"unknown allocation class: {sorted(unknown)[0]}")
+    out = {}
+    for k, v in targets.items():
+        try:
+            share = float(v)
+        except (TypeError, ValueError):
+            raise HouseholdPlanError(f"allocation target for {k} must be a number") from None
+        if not 0 <= share <= 1 or not math.isfinite(share):
+            raise HouseholdPlanError(f"allocation target for {k} must be between 0% and 100%")
+        if share > 0:
+            out[k] = round(share, 6)
+    if not out or abs(sum(out.values()) - 1) > 0.001:
+        raise HouseholdPlanError("allocation targets must add up to 100%")
+    return out
 
 
 def normalize_plan(document) -> dict:
@@ -118,6 +146,8 @@ def normalize_plan(document) -> dict:
         raise HouseholdPlanError("contribution_mix shares must add up to 100%")
     settings["contribution_mix"] = weights
     settings["house_counts_retirement"] = bool(settings["house_counts_retirement"])
+    settings["allocation_targets"] = normalize_allocation_targets(settings["allocation_targets"])
+    settings["allocation_mtg_singles"] = bool(settings["allocation_mtg_singles"])
     settings["retirement"] = normalize_retirement(settings["retirement"])
     settings["goals"] = normalize_goals(settings["goals"])
     try:
