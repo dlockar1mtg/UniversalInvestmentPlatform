@@ -35,7 +35,7 @@ def test_other_sealed_goes_to_other_and_nothing_becomes_a_stock_tile(tiles):
 
 def test_sold_out_holdings_are_not_shown(tiles):
     """Owner, 2026-12-07: a holding at 0 shares or units stays in the ledger but not in the inventory."""
-    assert "VSOLD" not in tiles and "TST" not in tiles and "POK\u00c9MON" not in tiles
+    assert "VSOLD" not in tiles and "TST" not in tiles and "ACORNS" not in tiles and "POK\u00c9MON" not in tiles
     assert "Sold Lair" not in tiles["LAIRS"]["members"]
     assert "Sold Display" not in tiles["OTHER"]["members"]
 
