@@ -63,6 +63,10 @@ jobs:
       UIIP_FRED_API_KEY: ${{ secrets.UIIP_FRED_API_KEY }}
       UIIP_ALPHA_VANTAGE_API_KEY: ${{ secrets.UIIP_ALPHA_VANTAGE_API_KEY }}
       UIIP_WORLD_BANK_WORKBOOK_CACHE: data/cache/metals/world_bank_cmo_monthly.xlsx
+      # EIA answers GitHub-hosted runners with 403 (since 2026-12-19); the uranium price is annual, so the last good
+      # page (Actions cache) and then a committed snapshot stand in. The 730-day freshness limit still applies.
+      UIIP_EIA_URANIUM_CACHE: data/cache/metals/eia_uranium_summary.html
+      UIIP_EIA_URANIUM_SNAPSHOT: data/reference/metals/eia_uranium_summary_table_s1b.html
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -149,8 +153,21 @@ jobs:
           key: metals-world-bank-${{ github.run_id }}
           restore-keys: |
             metals-world-bank-
+      - name: Restore last good EIA uranium page
+        uses: actions/cache/restore@v6
+        with:
+          path: data/cache/metals/eia_uranium_summary.html
+          key: metals-eia-uranium-${{ github.run_id }}
+          restore-keys: |
+            metals-eia-uranium-
       - name: Collect official benchmark input
         run: python scripts/collect_metals_benchmark_input.py
+      - name: Save EIA uranium page for later runs
+        if: success() && hashFiles('data/cache/metals/eia_uranium_summary.html') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: data/cache/metals/eia_uranium_summary.html
+          key: metals-eia-uranium-${{ github.run_id }}
       - name: Collect full World Bank monthly commodity history
         run: >-
           python scripts/collect_metals_benchmark_history.py

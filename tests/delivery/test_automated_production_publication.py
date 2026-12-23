@@ -36,7 +36,7 @@ def test_automated_publication_fails_closed_on_latest_source_failure_or_stalenes
     text = WORKFLOW.read_text(encoding="utf-8")
     assert 'Latest governed source run is not complete' in text
     assert 'Latest governed source run failed' in text
-    assert 'age_hours > 30' in text
+    assert 'age_hours > limit' in text and 'max_hours=30' in text   # 30 hours (metals 168: monthly sources)
     # A run still in progress is passed over for the newest finished one (run #78 stopped on a
     # crypto schedule GitHub started six hours late); failed finished runs still stop the cycle.
     assert 'SKIPPED_RUNNING_RUN domain=' in text
@@ -67,7 +67,7 @@ def test_production_publication_freshness_check_avoids_shell_heredoc():
     assert "<<'PY'" not in text
     assert '\nPY\n' not in text
     assert "python -c 'import sys; from datetime import datetime, timezone;" in text
-    assert 'age_hours > 30' in text
+    assert 'age_hours > limit' in text and 'max_hours=30' in text   # 30 hours (metals 168: monthly sources)
 
 
 def test_source_resolution_uses_unfiltered_workflow_runs_and_explicit_workflow_path():

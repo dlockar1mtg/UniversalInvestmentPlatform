@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from openpyxl import Workbook
@@ -221,3 +222,39 @@ def test_world_bank_html_block_page_is_not_cached(tmp_path) -> None:
     with pytest.raises(ProviderError):
         page.latest(["gold"])
     assert not cache.exists()
+
+
+SNAPSHOT = Path(__file__).resolve().parents[2] / "data/reference/metals/eia_uranium_summary_table_s1b.html"
+
+
+def _forbidden(url: str, timeout: float) -> bytes:
+    from urllib.error import HTTPError
+    raise HTTPError(url, 403, "Forbidden", {}, None)
+
+
+def test_eia_falls_back_to_the_last_good_page_then_the_committed_snapshot(tmp_path) -> None:
+    """EIA answers GitHub-hosted runners with 403 (since 2026-12-19). The annual price comes from the last good page,
+    then from the committed snapshot; without either the failure is raised as before."""
+    cache = tmp_path / "eia.html"
+    live = EIAUraniumProvider(transport=lambda *_: SNAPSHOT.read_bytes().replace(b"58.46", b"58.47"), cache_path=cache)
+    assert live.latest().observation_date.year == 2025 and live.used_fallback is None and cache.is_file()
+
+    from_cache = EIAUraniumProvider(transport=_forbidden, cache_path=cache, snapshot_path=SNAPSHOT)
+    assert from_cache.latest().observation_date.year == 2025 and from_cache.used_fallback == "last good cached page"
+
+    from_snapshot = EIAUraniumProvider(transport=_forbidden, cache_path=tmp_path / "missing.html", snapshot_path=SNAPSHOT)
+    obs = from_snapshot.latest()
+    assert from_snapshot.used_fallback == "committed snapshot" and obs.observation_date.year == 2025 and obs.value > 0
+
+    with pytest.raises(ProviderError, match="403"):
+        EIAUraniumProvider(transport=_forbidden, cache_path=tmp_path / "missing.html").latest()
+
+
+def test_metals_workflow_keeps_the_eia_page_and_the_publication_carries_metals_for_seven_days() -> None:
+    root = Path(__file__).resolve().parents[2]
+    metals = (root / ".github/workflows/metals-production-cycle.yml").read_text()
+    assert "UIIP_EIA_URANIUM_CACHE: data/cache/metals/eia_uranium_summary.html" in metals
+    assert "UIIP_EIA_URANIUM_SNAPSHOT: data/reference/metals/eia_uranium_summary_table_s1b.html" in metals
+    assert metals.index("Restore last good EIA uranium page") < metals.index("Collect official benchmark input") < metals.index("Save EIA uranium page for later runs")
+    publication = (root / ".github/workflows/production-publication-cycle.yml").read_text()
+    assert '[ "$key" = "metals" ] && max_hours=168' in publication and "max_hours=30" in publication

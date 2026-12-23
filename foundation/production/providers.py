@@ -205,16 +205,46 @@ class _LinkParser(HTMLParser):
 
 
 class EIAUraniumProvider:
-    """Latest U.S. uranium weighted-average purchase price from EIA."""
+    """Latest U.S. uranium weighted-average purchase price from EIA.
+
+    EIA has answered GitHub-hosted runners with 403 Forbidden since 2026-12-19 (browsers still get the page). The data is
+    annual, so with a cache path the last good page is kept and used when the download fails; with a snapshot path a
+    committed copy of the table is the last resort. The caller's freshness limit still decides whether the year is
+    recent enough. Without either path a failed download raises, as before."""
 
     URL = "https://www.eia.gov/uranium/marketing/summarytable1b.php"
 
-    def __init__(self, *, transport: Transport = _default_transport, timeout: float = 20.0):
+    def __init__(self, *, transport: Transport = _default_transport, timeout: float = 20.0,
+                 cache_path: str | os.PathLike | None = None, snapshot_path: str | os.PathLike | None = None):
         self._transport = transport
         self._timeout = timeout
+        self._cache_path = cache_path if cache_path is not None else (os.getenv("UIIP_EIA_URANIUM_CACHE") or None)
+        self._snapshot_path = snapshot_path if snapshot_path is not None else (os.getenv("UIIP_EIA_URANIUM_SNAPSHOT") or None)
+        self.used_fallback: str | None = None
 
     def latest(self) -> CommodityObservation:
-        payload = _request_bytes(self.URL, self._transport, self._timeout)
+        self.used_fallback = None
+        try:
+            payload = _request_bytes(self.URL, self._transport, self._timeout)
+            observation = self._parse(payload)
+        except ProviderError as exc:
+            for label, path in (("last good cached page", self._cache_path), ("committed snapshot", self._snapshot_path)):
+                if not path or not Path(path).is_file() or Path(path).stat().st_size == 0:
+                    continue
+                try:
+                    observation = self._parse(Path(path).read_bytes())
+                except ProviderError:
+                    continue
+                self.used_fallback = label
+                print(f"EIA uranium download failed ({exc}); using the {label}", file=sys.stderr)
+                return observation
+            raise
+        if self._cache_path:
+            Path(self._cache_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(self._cache_path).write_bytes(payload)
+        return observation
+
+    def _parse(self, payload: bytes) -> CommodityObservation:
         parser = _HTMLTableParser()
         try:
             document = payload.decode("utf-8", errors="replace")
