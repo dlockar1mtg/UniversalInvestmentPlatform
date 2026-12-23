@@ -219,7 +219,7 @@ jobs:
 
             echo "SOURCE_CANDIDATE domain=${key} repo=${repo} workflow=${workflow} run=${run_id} event=${event} status=${status} conclusion=${conclusion} started_at=${started_at}"
             if [ -n "$failed_runs" ]; then
-              echo "::warning title=${key} carried from its last good run::Newer ${repo}/${workflow} run(s) ${failed_runs} failed; publishing ${key} from run ${run_id} (started ${started_at}). Fix the source; after 30 hours it stops the publication."
+              echo "::warning title=${key} carried from its last good run::Newer ${repo}/${workflow} run(s) ${failed_runs} failed; publishing ${key} from run ${run_id} (started ${started_at}). Fix the source; after $([ "$key" = "metals" ] && echo "7 days" || echo "30 hours") it stops the publication."
               echo "CARRIED_SOURCE domain=${key} run=${run_id} failed_runs=${failed_runs}"
             fi
 
@@ -232,7 +232,11 @@ jobs:
               exit 1
             }
 
-            python -c 'import sys; from datetime import datetime, timezone; started=datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")); age_hours=(datetime.now(timezone.utc)-started.astimezone(timezone.utc)).total_seconds()/3600; (_ for _ in ()).throw(SystemExit(f"Governed source run {sys.argv[2]} is too old: {age_hours:.1f} hours")) if age_hours > 30 else None' "$started_at" "${repo}/${run_id}"
+            # Crypto and MTG are daily, so 30 hours. Metals runs on monthly and annual official benchmarks, so its last good
+            # run may be carried for up to 7 days: one failing metals source no longer freezes every domain after a day.
+            max_hours=30
+            [ "$key" = "metals" ] && max_hours=168
+            python -c 'import sys; from datetime import datetime, timezone; started=datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")); limit=float(sys.argv[3]); age_hours=(datetime.now(timezone.utc)-started.astimezone(timezone.utc)).total_seconds()/3600; (_ for _ in ()).throw(SystemExit(f"Governed source run {sys.argv[2]} is too old: {age_hours:.1f} hours (limit {limit:.0f})")) if age_hours > limit else None' "$started_at" "${repo}/${run_id}" "$max_hours"
 
             local artifacts_json artifact_json artifact_id artifact_name artifact_digest
             artifacts_json="$(api_get "$token" "https://api.github.com/repos/${repo}/actions/runs/${run_id}/artifacts?per_page=100")"
